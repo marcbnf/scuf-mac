@@ -1,0 +1,56 @@
+name: Release
+
+# Chaque push sur main : nouvelle version, build, release avec le .dmg.
+#   par defaut                     1.2.3 -> 1.2.4
+#   [minor] dans le dernier commit 1.2.3 -> 1.3.0
+#   [major] dans le dernier commit 1.2.3 -> 2.0.0
+#   [skip ci]                      pas de release
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+
+jobs:
+  release:
+    runs-on: macos-15  # Apple Silicon
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0  # tous les tags, pour calculer la version
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+
+      - name: Calculer la version
+        run: |
+          last=$(git tag --list 'v[0-9]*.[0-9]*.[0-9]*' --sort=-v:refname | head -n 1)
+          if [ -z "$last" ]; then
+            version=1.0.0
+          else
+            IFS=. read -r major minor patch <<< "${last#v}"
+            case "$(git log -1 --format=%B)" in
+              *"[major]"*) version=$((major + 1)).0.0 ;;
+              *"[minor]"*) version=$major.$((minor + 1)).0 ;;
+              *)           version=$major.$minor.$((patch + 1)) ;;
+            esac
+          fi
+          echo "Version : $version"
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+
+      - name: Construire l'app et le dmg
+        run: |
+          python -m pip install -r requirements.txt pyinstaller
+          PYTHON=python ./build.sh "$VERSION"
+
+      - name: Publier la release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" "dist/SCUF-$VERSION.dmg" \
+            --target "$GITHUB_SHA" --title "SCUF $VERSION" --generate-notes
