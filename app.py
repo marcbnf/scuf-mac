@@ -1,7 +1,6 @@
-"""SCUF dans la barre des menus. `SCUF --test` affiche les boutons dans le Terminal."""
+"""SCUF : barre des menus et fenetre de reglages. `SCUF --test` affiche les entrees."""
 import signal
 import sys
-import threading
 
 import objc
 from AppKit import (NSApplication, NSApplicationActivationPolicyAccessory, NSMenu,
@@ -11,19 +10,22 @@ from Foundation import (NSURL, NSActivityLatencyCritical, NSBundle, NSObject,
                         NSProcessInfo, NSRunLoop, NSRunLoopCommonModes, NSTimer)
 
 import scuf
+from config import Config
+from window import SettingsWindow
 
 SETTINGS = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
 
 
 class App(NSObject):
     def applicationDidFinishLaunching_(self, _):
-        self.stop = threading.Event()
-        self.worker = None
-        self.message = ""
         # Sans cela, macOS ralentit les apps en arriere-plan (App Nap).
         self.activity = NSProcessInfo.processInfo().beginActivityWithOptions_reason_(
             NSActivityUserInitiatedAllowingIdleSystemSleep | NSActivityLatencyCritical,
             "Lecture de la manette")
+        self.config = Config()
+        self.engine = scuf.Engine(self.config.profile, scuf.Output())
+        self.settings = SettingsWindow.alloc().init().setup(
+            self.engine, self.config, self.changed)
 
         self.item = NSStatusBar.systemStatusBar().statusItemWithLength_(
             NSVariableStatusItemLength)
@@ -34,16 +36,26 @@ class App(NSObject):
         self.add(menu, f"SCUF {version}", None).setEnabled_(False)
         self.state = self.add(menu, "", None)
         self.state.setEnabled_(False)
-        self.settings = self.add(menu, "Autoriser SCUF dans les Réglages…", "openSettings:")
+        self.allow = self.add(menu, "Autoriser SCUF dans les Réglages…", "openPrivacy:")
+        menu.addItem_(NSMenuItem.separatorItem())
+        self.add(menu, "Régler la manette…", "openSettings:")
+        self.profiles = NSMenu.alloc().init()
+        self.add(menu, "Profil", None).setSubmenu_(self.profiles)
+        self.enabled = self.add(menu, "Active", "toggle:")
         menu.addItem_(NSMenuItem.separatorItem())
         self.add(menu, "Quitter", "quit:")
         self.item.setMenu_(menu)
 
-        self.refresh_(None)
-        # Suit l'etat de la manette et detecte l'autorisation des qu'elle est donnee.
+        self.ticks = 0
+        self.changed()
+        self.tick_(None)
+        self.engine.start()
         timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
-            1, self, "refresh:", None, True)
+            1 / 30, self, "tick:", None, True)
         NSRunLoop.currentRunLoop().addTimer_forMode_(timer, NSRunLoopCommonModes)
+        if self.config.first_launch:
+            self.config.save()
+            self.settings.show()
 
     @objc.python_method
     def add(self, menu, title, action):
@@ -52,41 +64,64 @@ class App(NSObject):
         return item
 
     @objc.python_method
-    def work(self):
-        try:
-            scuf.run(self.stop, status=self.set_message)
-        except Exception as error:
-            self.message = f"Erreur : {error}"
+    def changed(self):
+        """Le profil courant ou la liste des profils a change."""
+        self.engine.profile = self.config.profile
+        self.profiles.removeAllItems()
+        for name in self.config.names:
+            self.add(self.profiles, name, "chooseProfile:").setState_(
+                name == self.config.current)
 
-    @objc.python_method
-    def set_message(self, message):
-        self.message = message  # affiche par refresh_, sur le fil principal
+    def tick_(self, _):
+        # Pas d'envoi quand on regle : les touches iraient dans notre fenetre.
+        editing = self.settings.window.isKeyWindow()
+        if self.ticks % 30 == 0:
+            self.trusted = scuf.trusted()
+            engine = self.engine
+            self.allow.setHidden_(self.trusted)
+            self.message = engine.status
+            if not self.trusted:
+                self.message += "\nAutorisation requise pour envoyer clavier et souris."
+            self.state.setTitle_(self.message.split("\n")[0] if self.trusted
+                                 else "Autorisation requise")
+            self.enabled.setState_(engine.enabled)
+            ready = self.trusted and engine.connected
+            self.item.button().setTitle_("🎮" if ready else "🎮 ⚠︎")
+        self.engine.sending = self.trusted and not editing
+        if self.settings.window.isVisible():
+            self.settings.refresh(self.message)
+        self.ticks += 1
 
-    def refresh_(self, _):
-        allowed = scuf.trusted()
-        if allowed and self.worker is None:
-            self.worker = threading.Thread(target=self.work, daemon=True)
-            self.worker.start()
-        self.settings.setHidden_(allowed)
-        self.state.setTitle_(self.message if allowed else "Autorisation requise")
-        ready = allowed and self.message == "Manette connectee"
-        self.item.button().setTitle_("🎮" if ready else "🎮 ⚠︎")
+    def applicationShouldHandleReopen_hasVisibleWindows_(self, _, __):
+        self.settings.show()
+        return True
 
     def openSettings_(self, _):
+        self.settings.show()
+
+    def openPrivacy_(self, _):
         NSWorkspace.sharedWorkspace().openURL_(NSURL.URLWithString_(SETTINGS))
+
+    def chooseProfile_(self, sender):
+        self.config.select(sender.title())
+        self.changed()
+        self.settings.reload()
+
+    def toggle_(self, _):
+        self.engine.enabled = not self.engine.enabled
+        self.enabled.setState_(self.engine.enabled)
 
     def quit_(self, _):
         NSApplication.sharedApplication().terminate_(None)
 
     def applicationWillTerminate_(self, _):
-        self.stop.set()
-        if self.worker:
-            self.worker.join(2)  # laisse le temps de relacher les touches
+        self.engine.stop()
+        self.engine.join(2)  # laisse le temps de relacher les touches
 
 
 def main():
     if "--test" in sys.argv[1:]:
-        return scuf.main()
+        return scuf.test()
     app = NSApplication.sharedApplication()
     app.setActivationPolicy_(NSApplicationActivationPolicyAccessory)
     delegate = App.alloc().init()

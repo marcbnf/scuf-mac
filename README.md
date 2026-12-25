@@ -1,6 +1,7 @@
 # scuf-mac
 
-Manette SCUF Envision Pro (câble USB) → touches clavier, pour macOS (Apple Silicon).
+Manette SCUF Envision Pro (câble USB) → clavier et souris, pour macOS (Apple Silicon).
+Fonctionne avec tout jeu ou app qui se commande au clavier et à la souris.
 
 ## Installer
 
@@ -24,9 +25,21 @@ avec `-`, puis l'ajouter de nouveau.
 Pour afficher les boutons sans envoyer de touches :
 `/Applications/SCUF.app/Contents/MacOS/SCUF --test`
 
-## Modifier les touches
+## Régler la manette
 
-Les touches se règlent dans `MAPPING`, en haut de `scuf.py`. Un push sur `main` produit un nouveau `.dmg`.
+Menu 🎮 > **Régler la manette…** : la manette s'affiche en direct à gauche, l'action de chaque
+entrée se choisit à droite (touche, clic, molette ou aucune). Chaque stick peut servir de
+4 directions ou de souris. Rien n'est envoyé tant que cette fenêtre est au premier plan.
+
+Trois profils sont fournis, et on peut en créer d'autres avec **Dupliquer…**. On change de profil
+depuis le menu 🎮. Décocher **Active** libère la manette pour les autres apps.
+
+Les réglages sont dans `~/Library/Application Support/SCUF/config.json`.
+
+## Pourquoi pas une manette virtuelle ?
+
+macOS réserve la création de manettes virtuelles aux apps qui ont une autorisation spéciale
+d'Apple (`com.apple.developer.hid.virtual.device`), liée à un compte développeur.
 
 ## Versions
 
@@ -43,5 +56,6 @@ Chaque push sur `main` crée une release. Le message du dernier commit décide d
 
 ```sh
 .venv/bin/pip install -r requirements.txt pyinstaller
+.venv/bin/python -m unittest
 ./build.sh 1.0.0
 ```

@@ -1,45 +1,19 @@
 #!/usr/bin/env python3
-"""SCUF Envision Pro (cable USB) -> touches clavier, pour macOS.
+"""Lecture de la SCUF Envision Pro (cable USB) et envoi clavier/souris, pour macOS.
 
-    python3 scuf.py --test   affiche les boutons detectes, n'envoie aucune touche
-    python3 scuf.py          envoie les touches (Ctrl+C pour quitter)
+    python3 scuf.py --test   affiche les entrees detectees, n'envoie rien
+
+L'application (barre des menus et fenetre de reglages) est dans app.py.
 """
+import math
 import signal
 import sys
 import threading
+import time
+
+import hid  # ici et non dans le fil du moteur : hidapi doit se fermer dans le fil principal
 
 VENDOR_ID, PRODUCT_ID, REPORT_ID = 0x2E95, 0x434D, 0x06
-
-# ---------------------------------------------------------------- A MODIFIER
-# Entree -> touche. Les noms de lettres designent la POSITION sur un clavier
-# QWERTY : sur un clavier AZERTY, "w" est la touche Z, "a" la touche Q.
-# Supprimez une ligne pour desactiver une entree.
-MAPPING = {
-    # stick gauche (ZQSD en AZERTY), stick droit (fleches)
-    "ls_up": "w", "ls_down": "s", "ls_left": "a", "ls_right": "d",
-    "rs_up": "up", "rs_down": "down", "rs_left": "left", "rs_right": "right",
-    "a": "space", "b": "c", "x": "r", "y": "f",
-    "lb": "q", "rb": "e", "lt": "shift", "rt": "return",
-    "l3": "control", "r3": "v", "view": "tab", "menu": "escape",
-    "dpad_up": "1", "dpad_right": "2", "dpad_down": "3", "dpad_left": "4",
-    "g1": "5", "g2": "6", "g3": "7", "g4": "8", "g5": "9",
-    "p1": "g", "p2": "h", "p3": "j", "p4": "k",
-    "sax_left": "n", "sax_right": "m",
-}
-STICK_THRESHOLD = 0.5    # 0 a 1
-TRIGGER_THRESHOLD = 0.3  # 0 a 1
-# ----------------------------------------------------------------------------
-
-# Codes de touches macOS (positions physiques)
-KEYCODES = {
-    "a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8,
-    "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17,
-    "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "9": 25, "7": 26,
-    "8": 28, "0": 29, "o": 31, "u": 32, "i": 34, "p": 35, "return": 36,
-    "l": 37, "j": 38, "k": 40, "n": 45, "m": 46, "tab": 48, "space": 49,
-    "escape": 53, "shift": 56, "option": 58, "control": 59,
-    "left": 123, "right": 124, "down": 125, "up": 126,
-}
 
 # octet du rapport -> noms des bits, du bit 0 au bit 7
 BUTTON_BYTES = {
@@ -51,37 +25,42 @@ BUTTON_BYTES = {
 HAT = (("up",), ("up", "right"), ("right",), ("down", "right"),
        ("down",), ("down", "left"), ("left",), ("up", "left"))
 EXTRAS = ("p1", "p2", "p3", "p4", "sax_left", "sax_right")
+NEUTRAL = {"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0, "lt": 0.0, "rt": 0.0}
+
+MOUSE_DEADZONE = 0.12
+MOUSE_INTERVAL = 0.004   # s, au plus 250 deplacements par seconde
+SCROLL_INTERVAL = 0.08   # s, repetition de la molette
 
 
 def decode(report):
-    """Renvoie l'ensemble des entrees actives, ou None si autre rapport."""
+    """Renvoie (boutons, axes), ou None si autre rapport. Axe y negatif = haut."""
     if len(report) < 16 or report[0] != REPORT_ID:
         return None
-    active = set()
-    for byte, names in BUTTON_BYTES.items():
-        for bit, name in enumerate(names):
-            if name and report[byte] >> bit & 1:
-                active.add(name)
-
+    buttons = {name for byte, names in BUTTON_BYTES.items()
+               for bit, name in enumerate(names) if name and report[byte] >> bit & 1}
     hat = report[11] >> 4
     if hat < 8:
-        active.update("dpad_" + d for d in HAT[hat])
+        buttons.update("dpad_" + d for d in HAT[hat])
 
     def axis(i):
-        return int.from_bytes(bytes(report[i:i + 2]), "little", signed=True) / 32767
+        value = int.from_bytes(bytes(report[i:i + 2]), "little", signed=True)
+        return max(-1.0, value / 32767)
 
-    for prefix, i in (("ls", 1), ("rs", 5)):
-        x, y = axis(i), axis(i + 2)  # y negatif = haut
+    return buttons, {
+        "lx": axis(1), "ly": axis(3), "rx": axis(5), "ry": axis(7),
+        "lt": (report[9] | (report[10] & 0x03) << 8) / 1023,
+        "rt": (report[10] >> 2 | (report[11] & 0x0F) << 6) / 1023,
+    }
+
+
+def directions(axes, stick, trigger):
+    """Sticks et gachettes vus comme des boutons, selon les seuils."""
+    active = {name for name in ("lt", "rt") if axes[name] > trigger}
+    for side in "lr":
+        x, y = axes[side + "x"], axes[side + "y"]
         for name, value in (("left", -x), ("right", x), ("up", -y), ("down", y)):
-            if value > STICK_THRESHOLD:
-                active.add(f"{prefix}_{name}")
-
-    lt = report[9] | (report[10] & 0x03) << 8
-    rt = report[10] >> 2 | (report[11] & 0x0F) << 6
-    if lt / 1023 > TRIGGER_THRESHOLD:
-        active.add("lt")
-    if rt / 1023 > TRIGGER_THRESHOLD:
-        active.add("rt")
+            if value > stick:
+                active.add(f"{side}s_{name}")
     return active
 
 
@@ -94,8 +73,7 @@ class EchoFilter:
         self.hidden = {}
 
     def apply(self, active):
-        buttons = set(BUTTON_BYTES[12])
-        rose = (active - self.previous) & buttons
+        rose = (active - self.previous) & set(BUTTON_BYTES[12])
         for extra in EXTRAS:
             if extra not in active:
                 self.hidden.pop(extra, None)
@@ -105,27 +83,66 @@ class EchoFilter:
         return active.difference(*self.hidden.values())
 
 
-def keys_for(active):
-    return {MAPPING[name] for name in active if name in MAPPING}
-
-
 def trusted():
     """Vrai si macOS autorise ce programme a envoyer des touches."""
     from ApplicationServices import AXIsProcessTrusted
     return AXIsProcessTrusted()
 
 
-def quartz_sender():
-    import Quartz
+class Output:
+    """Envoie les actions : "key:<code>", "mouse:left|right|middle", "scroll:up|down"."""
 
-    def send(key, down):
-        event = Quartz.CGEventCreateKeyboardEvent(None, KEYCODES[key], down)
-        Quartz.CGEventPost(Quartz.kCGHIDEventTap, event)
-    return send
+    def __init__(self):
+        import Quartz as Q
+        self.Q = Q
+        self.buttons = {
+            "left": (Q.kCGMouseButtonLeft, Q.kCGEventLeftMouseDown,
+                     Q.kCGEventLeftMouseUp, Q.kCGEventLeftMouseDragged),
+            "right": (Q.kCGMouseButtonRight, Q.kCGEventRightMouseDown,
+                      Q.kCGEventRightMouseUp, Q.kCGEventRightMouseDragged),
+            "middle": (Q.kCGMouseButtonCenter, Q.kCGEventOtherMouseDown,
+                       Q.kCGEventOtherMouseUp, Q.kCGEventOtherMouseDragged),
+        }
+        self.dragging = []
+
+    def post(self, event):
+        self.Q.CGEventPost(self.Q.kCGHIDEventTap, event)
+
+    def position(self):
+        return self.Q.CGEventGetLocation(self.Q.CGEventCreate(None))
+
+    def press(self, action, down):
+        kind, value = action.split(":")
+        if kind == "key":
+            self.post(self.Q.CGEventCreateKeyboardEvent(None, int(value), down))
+        elif kind == "mouse":
+            button, pressed, released, _ = self.buttons[value]
+            event = self.Q.CGEventCreateMouseEvent(
+                None, pressed if down else released, self.position(), button)
+            self.Q.CGEventSetIntegerValueField(event, self.Q.kCGMouseEventClickState, 1)
+            self.post(event)
+            if down:
+                self.dragging.append(value)
+            elif value in self.dragging:
+                self.dragging.remove(value)
+
+    def scroll(self, direction):
+        self.post(self.Q.CGEventCreateScrollWheelEvent(
+            None, self.Q.kCGScrollEventUnitLine, 1, 1 if direction == "up" else -1))
+
+    def move(self, dx, dy):
+        button, kind = self.Q.kCGMouseButtonLeft, self.Q.kCGEventMouseMoved
+        if self.dragging:
+            button, _, _, kind = self.buttons[self.dragging[0]]
+        x, y = self.position()
+        event = self.Q.CGEventCreateMouseEvent(None, kind, (x + dx, y + dy), button)
+        # Les jeux qui capturent la souris lisent ces ecarts, pas la position.
+        self.Q.CGEventSetIntegerValueField(event, self.Q.kCGMouseEventDeltaX, dx)
+        self.Q.CGEventSetIntegerValueField(event, self.Q.kCGMouseEventDeltaY, dy)
+        self.post(event)
 
 
 def open_controller():
-    import hid
     for info in hid.enumerate(VENDOR_ID, PRODUCT_ID):
         # l'interface de jeu s'annonce en 0xFF58 (ou Game Pad 0x01/0x05)
         if info["usage_page"] == 0xFF58 or (info["usage_page"], info["usage"]) == (1, 5):
@@ -135,68 +152,150 @@ def open_controller():
     return None
 
 
-def run(stop, test=False, status=print):
-    """Lit la manette jusqu'a ce que `stop` (threading.Event) soit active."""
-    unknown = set(MAPPING.values()) - set(KEYCODES)
-    if unknown:
-        raise ValueError(f"Touches inconnues dans MAPPING : {', '.join(sorted(unknown))}")
-    send = None if test else quartz_sender()
-    device, down, shown, echo = None, set(), set(), EchoFilter()
+class Engine(threading.Thread):
+    """Lit la manette et applique `profile` (voir config.py) dans son propre fil.
 
-    def set_keys(wanted):
-        nonlocal down
-        if send:
-            for key in down - wanted:
-                send(key, False)
-            for key in wanted - down:
-                send(key, True)
-        down = wanted
+    `enabled` a faux libere la manette ; `sending` a faux la lit sans rien envoyer.
+    """
 
-    try:
-        while not stop.is_set():
-            try:
-                if device is None:
-                    device = open_controller()
-                    if device is None:
-                        status("Manette introuvable (branchez-la en USB)")
-                        stop.wait(2)
-                        continue
-                    status("Manette connectee")
-                report = device.read(64, 500)  # [] si rien de nouveau
-            except OSError as error:
-                status(f"Manette deconnectee ou inaccessible : {error}")
-                set_keys(set())
-                if device:
-                    device.close()
-                device, echo = None, EchoFilter()
-                stop.wait(2)
-                continue
-            active = decode(report)
-            if active is None:
-                continue
-            active = echo.apply(active)
-            set_keys(keys_for(active))
-            if test and active != shown:
-                print(", ".join(sorted(active)) or "-", flush=True)
-                shown = active
-    finally:
-        set_keys(set())  # aucune touche ne doit rester enfoncee
-        if device:
-            device.close()
+    def __init__(self, profile, output):
+        super().__init__(daemon=True)
+        self.profile, self.output = profile, output
+        self.enabled, self.sending = True, False
+        self.connected, self.status = False, ""
+        self.active, self.axes = set(), dict(NEUTRAL)
+        self.stopping = threading.Event()
+        self.held = set()
+        self.last_move, self.last_scroll = None, 0.0
+        self.rest = [0.0, 0.0]
+        self.echo = EchoFilter()
+        self.device = None
+
+    def stop(self):
+        self.stopping.set()
+
+    def feed(self, report):
+        state = decode(report)
+        if state:
+            buttons, axes = state
+            self.axes = axes
+            self.active = self.echo.apply(buttons) | directions(
+                axes, self.profile["stick"], self.profile["trigger"])
+
+    def wanted(self):
+        """Actions a tenir. Un stick en mode souris n'utilise pas ses 4 directions."""
+        mouse = tuple(self.profile["mouse_sticks"])
+        return {action for name in self.active
+                if not (mouse and name.startswith(mouse))
+                and (action := self.profile["map"].get(name))}
+
+    def velocity(self):
+        """Vitesse de la souris, en points par seconde."""
+        vx = vy = 0.0
+        for stick in list(self.profile["mouse_sticks"]):
+            x, y = self.axes[stick[0] + "x"], self.axes[stick[0] + "y"]
+            size = math.hypot(x, y)
+            if size > MOUSE_DEADZONE:
+                push = min(1.0, (size - MOUSE_DEADZONE) / (1 - MOUSE_DEADZONE))
+                speed = self.profile["mouse_speed"] * push ** 1.7
+                vx += x / size * speed
+                vy += y / size * speed
+        return vx, vy
+
+    def emit(self, now):
+        """Envoie ce qui a change. Renvoie vrai s'il faut revenir vite (souris, molette)."""
+        sending = self.sending
+        wanted = self.wanted() if sending else set()
+        for action in self.held - wanted:
+            self.output.press(action, False)
+        for action in wanted - self.held:
+            self.output.press(action, True)
+        self.held = wanted
+
+        scrolls = [a.split(":")[1] for a in wanted if a.startswith("scroll:")]
+        if scrolls and now - self.last_scroll >= SCROLL_INTERVAL:
+            self.last_scroll = now
+            for direction in scrolls:
+                self.output.scroll(direction)
+
+        vx, vy = self.velocity() if sending else (0.0, 0.0)
+        if not (vx or vy):
+            self.rest, self.last_move = [0.0, 0.0], None
+        elif self.last_move is None:
+            self.last_move = now  # debut du mouvement
+        elif now - self.last_move >= MOUSE_INTERVAL:
+            elapsed = min(now - self.last_move, 0.05)
+            self.last_move = now
+            x, y = self.rest[0] + vx * elapsed, self.rest[1] + vy * elapsed
+            dx, dy = int(x), int(y)
+            self.rest = [x - dx, y - dy]
+            if dx or dy:
+                self.output.move(dx, dy)
+        return bool(scrolls or vx or vy)
+
+    def release(self):
+        """Relache tout et oublie l'etat de la manette."""
+        for action in self.held:
+            self.output.press(action, False)
+        self.held = set()
+        self.active, self.axes, self.echo = set(), dict(NEUTRAL), EchoFilter()
+        self.connected = False
+        if self.device:
+            self.device.close()
+        self.device = None
+
+    def run(self):
+        try:
+            while not self.stopping.is_set():
+                if not self.enabled:
+                    self.release()
+                    self.status = "En pause, manette libérée"
+                    self.stopping.wait(0.2)
+                    continue
+                try:
+                    if self.device is None:
+                        self.device = open_controller()
+                        if self.device is None:
+                            self.status = "Manette introuvable (branchez-la en USB)"
+                            self.stopping.wait(1)
+                            continue
+                        self.connected, self.status = True, "Manette connectée"
+                        busy = False
+                    report = self.device.read(64, 4 if busy else 100)  # [] si rien
+                except OSError:
+                    self.release()
+                    self.status = "Manette débranchée ou utilisee par une autre app"
+                    self.stopping.wait(1)
+                    continue
+                if report:
+                    self.feed(report)
+                busy = self.emit(time.monotonic())
+        except Exception as error:
+            self.status = f"Erreur : {error}"
+            raise
+        finally:
+            self.release()  # aucune touche ne doit rester enfoncee
 
 
-def main():
-    test = "--test" in sys.argv[1:]
-    if not test and not trusted():
-        sys.exit("Autorisez le Terminal dans Reglages Systeme > Confidentialite "
-                 "et securite > Ignorer les protections du systeme et des apps "
-                 "(Accessibilite avant macOS 27), puis relancez.")
-    stop = threading.Event()
+def test():
+    """Affiche les entrees, sans rien envoyer."""
+    from config import new_profile
+    engine = Engine(new_profile(), None)
     for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
-        signal.signal(sig, lambda *_: stop.set())
-    run(stop, test)
-    print("\nArret.")
+        signal.signal(sig, lambda *_: engine.stop())
+    engine.start()
+    shown = status = None
+    while engine.is_alive():
+        if engine.status != status:
+            status = engine.status
+            print(status, flush=True)
+        if engine.active != shown:
+            shown = engine.active
+            print(", ".join(sorted(shown)) or "-", flush=True)
+        engine.join(0.01)
 
 
 if __name__ == "__main__":
-    main()
+    if "--test" not in sys.argv[1:]:
+        sys.exit(__doc__)
+    test()
