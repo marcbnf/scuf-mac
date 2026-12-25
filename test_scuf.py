@@ -78,13 +78,13 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(self.out.log.count(("tick", "up")), 3)
 
     def test_unplug_and_quit_release_keys(self):
-        class Device:
-            reads = 0
+        reads = []
 
+        class Device:
             def read(self, *_):
                 time.sleep(0.005)
-                self.reads += 1
-                if self.reads == 5:
+                reads.append(1)
+                if len(reads) == 5:  # debranchee une seule fois
                     raise OSError
                 return report(buttons=1)
 
@@ -92,9 +92,11 @@ class EngineTest(unittest.TestCase):
                 pass
         with mock.patch.object(scuf, "open_controller", Device):
             self.engine.start()
-            time.sleep(1.04)
+            limit = time.monotonic() + 20
+            while len(self.out.log) < 3 and time.monotonic() < limit:
+                time.sleep(0.01)  # jusqu'a l'appui qui suit la reconnexion
             self.engine.stop()
-            self.engine.join(2)
+            self.engine.join(5)
         self.assertFalse(self.engine.is_alive())
         self.assertEqual(self.out.log, [("key:49", True), ("key:49", False)] * 2)
 
