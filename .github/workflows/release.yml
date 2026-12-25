@@ -43,7 +43,15 @@ jobs:
           echo "Version : $version"
           echo "VERSION=$version" >> "$GITHUB_ENV"
 
+      - name: Préparer le certificat de signature
+        env:
+          SIGN_P12_BASE64: ${{ secrets.SIGN_P12_BASE64 }}
+          SIGN_P12_PASSWORD: ${{ secrets.SIGN_P12_PASSWORD }}
+        run: ./keychain.sh "$RUNNER_TEMP/scuf.keychain-db"
+
       - name: Tester et construire l'app et le dmg
+        env:
+          SIGN_KEYCHAIN: ${{ runner.temp }}/scuf.keychain-db
         run: |
           python -m pip install -r requirements.txt pyinstaller
           python -m unittest

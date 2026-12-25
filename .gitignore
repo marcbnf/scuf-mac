@@ -3,3 +3,6 @@
 __pycache__/
 build/
 dist/
+*.p12
+*.pem
+*.keychain-db

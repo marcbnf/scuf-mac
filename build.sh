@@ -28,8 +28,17 @@ plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
 plutil -replace CFBundleVersion -string "$VERSION" "$PLIST"
 plutil -replace LSUIElement -bool true "$PLIST"  # barre des menus, pas de Dock
 
-# Signature locale (ad hoc) : pas de compte developpeur Apple.
-codesign --force --deep --sign - "$APP"
+# macOS rattache l'autorisation "Ignorer les protections" a la signature. Avec
+# toujours le meme certificat, elle survit aux mises a jour. Sans SIGN_KEYCHAIN
+# (voir keychain.sh), signature ad hoc : l'app marche, l'autorisation est a refaire.
+CERTIFICATE="3C7F4760AAC8DCB45A50B343B1FF91B707F703EF"
+if [ -n "${SIGN_KEYCHAIN:-}" ]; then
+    codesign --force --deep --keychain "$SIGN_KEYCHAIN" --sign "$CERTIFICATE" "$APP"
+    codesign --verify --strict \
+        -R="identifier \"local.scuf-mac\" and certificate leaf = H\"$CERTIFICATE\"" "$APP"
+else
+    codesign --force --deep --sign - "$APP"
+fi
 codesign --verify --deep --strict "$APP"
 
 ln -s /Applications "$STAGE/Applications"

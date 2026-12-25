@@ -17,8 +17,8 @@ Fonctionne avec tout jeu ou app qui se commande au clavier et à la souris.
    macOS 27). Bouton `+`, choisir SCUF, puis l'accès complet et non le choix d'apps.
    Le Terminal n'a besoin d'aucune autorisation.
 
-Après une mise à jour, macOS peut redemander cette autorisation : retirer SCUF de la liste
-avec `-`, puis l'ajouter de nouveau.
+L'autorisation est conservée d'une mise à jour à l'autre à partir de la 1.3.1. En venant d'une
+version plus ancienne, retirer SCUF de la liste avec `-`, puis l'ajouter une dernière fois.
 
 🎮 seule : la manette est connectée. 🎮 ⚠︎ : ouvrir le menu pour voir ce qui manque.
 
@@ -62,3 +62,10 @@ Chaque push sur `main` crée une release. Le message du dernier commit décide d
 .venv/bin/python -m unittest
 ./build.sh 1.0.0
 ```
+
+## Signature
+
+Les releases sont signées avec un certificat auto-signé, toujours le même, pour que macOS
+conserve l'autorisation. Il est dans les secrets GitHub `SIGN_P12_BASE64` et
+`SIGN_P12_PASSWORD`, jamais dans le dépôt. Sans lui, la publication échoue. S'il est remplacé,
+changer `CERTIFICATE` dans `build.sh` et redonner l'autorisation.
