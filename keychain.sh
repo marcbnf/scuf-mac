@@ -14,3 +14,9 @@ security set-keychain-settings -lut 3600 "$KEYCHAIN"
 security unlock-keychain -p "$PASSWORD" "$KEYCHAIN"
 security import "$P12" -f pkcs12 -k "$KEYCHAIN" -P "$SIGN_P12_PASSWORD" -T /usr/bin/codesign
 security set-key-partition-list -S apple-tool:,apple: -s -k "$PASSWORD" "$KEYCHAIN" > /dev/null
+
+# macOS 15 (GitHub) ne cherche que dans les trousseaux de cette liste. Sur un Mac
+# personnel, on n'y touche pas : --keychain suffit sur macOS 27.
+if [ -n "${GITHUB_ACTIONS:-}" ]; then
+    security list-keychains -d user -s "$KEYCHAIN" login.keychain-db
+fi
