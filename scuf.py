@@ -6,7 +6,7 @@
 """
 import signal
 import sys
-import time
+import threading
 
 VENDOR_ID, PRODUCT_ID, REPORT_ID = 0x2E95, 0x434D, 0x06
 
@@ -109,13 +109,14 @@ def keys_for(active):
     return {MAPPING[name] for name in active if name in MAPPING}
 
 
+def trusted():
+    """Vrai si macOS autorise ce programme a envoyer des touches."""
+    from ApplicationServices import AXIsProcessTrusted
+    return AXIsProcessTrusted()
+
+
 def quartz_sender():
     import Quartz
-    from ApplicationServices import AXIsProcessTrustedWithOptions, kAXTrustedCheckOptionPrompt
-
-    if not AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True}):
-        sys.exit("Autorisez le Terminal dans Reglages Systeme > Confidentialite "
-                 "et securite > Accessibilite, puis relancez.")
 
     def send(key, down):
         event = Quartz.CGEventCreateKeyboardEvent(None, KEYCODES[key], down)
@@ -134,17 +135,12 @@ def open_controller():
     return None
 
 
-def run(test):
+def run(stop, test=False, status=print):
+    """Lit la manette jusqu'a ce que `stop` (threading.Event) soit active."""
     unknown = set(MAPPING.values()) - set(KEYCODES)
     if unknown:
-        sys.exit(f"Touches inconnues dans MAPPING : {', '.join(sorted(unknown))}")
+        raise ValueError(f"Touches inconnues dans MAPPING : {', '.join(sorted(unknown))}")
     send = None if test else quartz_sender()
-
-    def stop(*_):
-        raise KeyboardInterrupt
-    signal.signal(signal.SIGTERM, stop)
-    signal.signal(signal.SIGHUP, stop)
-
     device, down, shown, echo = None, set(), set(), EchoFilter()
 
     def set_keys(wanted):
@@ -157,23 +153,23 @@ def run(test):
         down = wanted
 
     try:
-        while True:
+        while not stop.is_set():
             try:
                 if device is None:
                     device = open_controller()
                     if device is None:
-                        print("Manette introuvable (branchez-la en USB)...")
-                        time.sleep(2)
+                        status("Manette introuvable (branchez-la en USB)")
+                        stop.wait(2)
                         continue
-                    print("Manette connectee.")
+                    status("Manette connectee")
                 report = device.read(64, 500)  # [] si rien de nouveau
             except OSError as error:
-                print(f"Manette deconnectee ou inaccessible : {error}")
+                status(f"Manette deconnectee ou inaccessible : {error}")
                 set_keys(set())
                 if device:
                     device.close()
                 device, echo = None, EchoFilter()
-                time.sleep(2)
+                stop.wait(2)
                 continue
             active = decode(report)
             if active is None:
@@ -181,15 +177,26 @@ def run(test):
             active = echo.apply(active)
             set_keys(keys_for(active))
             if test and active != shown:
-                print(", ".join(sorted(active)) or "-")
+                print(", ".join(sorted(active)) or "-", flush=True)
                 shown = active
-    except KeyboardInterrupt:
-        print("\nArret.")
     finally:
         set_keys(set())  # aucune touche ne doit rester enfoncee
         if device:
             device.close()
 
 
+def main():
+    test = "--test" in sys.argv[1:]
+    if not test and not trusted():
+        sys.exit("Autorisez le Terminal dans Reglages Systeme > Confidentialite "
+                 "et securite > Ignorer les protections du systeme et des apps "
+                 "(Accessibilite avant macOS 27), puis relancez.")
+    stop = threading.Event()
+    for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP):
+        signal.signal(sig, lambda *_: stop.set())
+    run(stop, test)
+    print("\nArret.")
+
+
 if __name__ == "__main__":
-    run("--test" in sys.argv[1:])
+    main()

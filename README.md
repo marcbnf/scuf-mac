@@ -10,13 +10,19 @@ Manette SCUF Envision Pro (câble USB) → touches clavier, pour macOS (Apple Si
    ```sh
    xattr -dr com.apple.quarantine /Applications/SCUF.app
    ```
-3. Ouvrir `SCUF` : une fenêtre Terminal se lance. Au premier démarrage, autoriser le Terminal
-   dans Réglages Système > Confidentialité et sécurité > Accessibilité, puis relancer.
+3. Ouvrir `SCUF` : l'icône 🎮 apparaît dans la barre des menus.
+4. Dans son menu, choisir **Autoriser SCUF dans les Réglages…** pour aller dans Confidentialité
+   et sécurité > **Ignorer les protections du système et des apps** (« Accessibilité » avant
+   macOS 27). Bouton `+`, choisir SCUF, puis l'accès complet et non le choix d'apps.
+   Le Terminal n'a besoin d'aucune autorisation.
 
-`Ctrl+C` dans la fenêtre Terminal pour quitter.
+Après une mise à jour, macOS peut redemander cette autorisation : retirer SCUF de la liste
+avec `-`, puis l'ajouter de nouveau.
+
+🎮 seule : la manette est connectée. 🎮 ⚠︎ : ouvrir le menu pour voir ce qui manque.
 
 Pour afficher les boutons sans envoyer de touches :
-`/Applications/SCUF.app/Contents/MacOS/scuf --test`
+`/Applications/SCUF.app/Contents/MacOS/SCUF --test`
 
 ## Modifier les touches
 

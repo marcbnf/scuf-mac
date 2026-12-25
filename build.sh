@@ -18,39 +18,18 @@ DMG="dist/SCUF-$VERSION.dmg"
 rm -rf build dist
 mkdir -p dist
 
-"$PYTHON" -m PyInstaller --noconfirm --clean --onefile --console \
-    --name scuf --specpath build --distpath build/bin --workpath build/work scuf.py
+"$PYTHON" -m PyInstaller --noconfirm --clean --windowed --name SCUF \
+    --osx-bundle-identifier local.scuf-mac \
+    --specpath build --distpath "$STAGE" --workpath build/work app.py
+rm -rf "$STAGE/SCUF"  # copie intermediaire de PyInstaller
 
-mkdir -p "$APP/Contents/MacOS"
-cp -X build/bin/scuf "$APP/Contents/MacOS/scuf"
-
-# scuf.py est un programme en ligne de commande : l'app l'ouvre dans le
-# Terminal, pour voir ses messages et pouvoir le quitter avec Ctrl+C.
-cat > "$APP/Contents/MacOS/launcher" <<'EOF'
-#!/bin/bash
-exec /usr/bin/open -a Terminal "$(cd "$(dirname "$0")" && pwd)/scuf"
-EOF
-chmod +x "$APP/Contents/MacOS/launcher"
-
-cat > "$APP/Contents/Info.plist" <<EOF
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleName</key><string>SCUF</string>
-    <key>CFBundleIdentifier</key><string>local.scuf-mac</string>
-    <key>CFBundleExecutable</key><string>launcher</string>
-    <key>CFBundlePackageType</key><string>APPL</string>
-    <key>CFBundleShortVersionString</key><string>$VERSION</string>
-    <key>CFBundleVersion</key><string>$VERSION</string>
-    <key>LSArchitecturePriority</key><array><string>$(uname -m)</string></array>
-</dict>
-</plist>
-EOF
+PLIST="$APP/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string "$VERSION" "$PLIST"
+plutil -replace CFBundleVersion -string "$VERSION" "$PLIST"
+plutil -replace LSUIElement -bool true "$PLIST"  # barre des menus, pas de Dock
 
 # Signature locale (ad hoc) : pas de compte developpeur Apple.
-codesign --force --sign - "$APP/Contents/MacOS/scuf"
-codesign --force --sign - "$APP"
+codesign --force --deep --sign - "$APP"
 codesign --verify --deep --strict "$APP"
 
 ln -s /Applications "$STAGE/Applications"
