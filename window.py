@@ -28,6 +28,7 @@ SECTIONS = (
     ("Palettes et SAX", (("p1", "P1"), ("p2", "P2"), ("p3", "P3"), ("p4", "P4"),
                          ("sax_left", "SAX gauche"), ("sax_right", "SAX droit"))),
 )
+HEIGHT = 685
 PROFILE_ACTIONS = (
     ("Nouveau…", "create:"), ("Dupliquer…", "duplicate:"), ("Renommer…", "rename:"),
     ("Supprimer…", "remove:"), (None, None),
@@ -163,11 +164,11 @@ class SettingsWindow(NSObject):
         style = (NSWindowStyleMaskTitled | NSWindowStyleMaskClosable
                  | NSWindowStyleMaskMiniaturizable)
         self.window = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
-            NSMakeRect(0, 0, 900, 600), style, NSBackingStoreBuffered, False)
+            NSMakeRect(0, 0, 900, HEIGHT), style, NSBackingStoreBuffered, False)
         self.window.setTitle_("SCUF")
         self.window.setReleasedWhenClosed_(False)
         self.window.center()
-        root = FlippedView.alloc().initWithFrame_(NSMakeRect(0, 0, 900, 600))
+        root = FlippedView.alloc().initWithFrame_(NSMakeRect(0, 0, 900, HEIGHT))
         self.window.setContentView_(root)
 
         self.label(root, "Profil", 20, 20, 50)
@@ -217,6 +218,9 @@ class SettingsWindow(NSObject):
 
         self.state = self.label(root, "", 20, 525, 455, 60)
         self.state.setTextColor_(NSColor.secondaryLabelColor())
+        self.info = [self.label(root, "", 20 + 230 * column, 592, 225, 80) for column in (0, 1)]
+        for label in self.info:
+            label.setSelectable_(True)  # pour copier le numero de serie
         self.build_rows(root)
         self.reload()
         return self
@@ -260,7 +264,7 @@ class SettingsWindow(NSObject):
                 self.popups[name] = popup
                 y += 30
             y += 14
-        scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(490, 0, 410, 600))
+        scroll = NSScrollView.alloc().initWithFrame_(NSMakeRect(490, 0, 410, HEIGHT))
         scroll.setHasVerticalScroller_(True)
         scroll.setDocumentView_(rows_view)
         root.addSubview_(scroll)
@@ -315,8 +319,13 @@ class SettingsWindow(NSObject):
         self.window.makeKeyAndOrderFront_(None)
 
     @objc.python_method
-    def refresh(self, message, editing):
+    def refresh(self, message, editing, found):
         """Appele regulierement tant que la fenetre est visible."""
+        lines = [f"{name} : {value}" for name, value in found.items()]
+        for i, label in enumerate(self.info):
+            shown = "\n".join(lines[4 * i:4 * i + 4])
+            if label.stringValue() != shown:
+                label.setStringValue_(shown)
         self.drawing.setNeedsDisplay_(True)
         active = set(self.engine.active)
         for name in active ^ self.lit:

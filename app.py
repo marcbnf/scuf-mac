@@ -14,6 +14,7 @@ from Foundation import (NSURL, NSActivityLatencyCritical, NSBundle, NSObject,
                         NSActivityUserInitiatedAllowingIdleSystemSleep,
                         NSProcessInfo, NSRunLoop, NSRunLoopCommonModes, NSTimer)
 
+import info
 import scuf
 import updater
 from config import Config
@@ -38,6 +39,7 @@ class App(NSObject):
             "Lecture de la manette")
         self.config = Config()
         self.engine = scuf.Engine(self.config.profile, scuf.Output())
+        self.reader = info.Reader(self.engine)
         self.settings = SettingsWindow.alloc().init().setup(
             self.engine, self.config, self.changed)
 
@@ -49,6 +51,8 @@ class App(NSObject):
         self.add(menu, f"SCUF {self.version or 'dev'}", None).setEnabled_(False)
         self.state = self.add(menu, "", None)
         self.state.setEnabled_(False)
+        self.battery = self.add(menu, "", None)
+        self.battery.setEnabled_(False)
         self.allow = self.add(menu, "Autoriser SCUF dans les Réglages…", "openPrivacy:")
         menu.addItem_(NSMenuItem.separatorItem())
         self.add(menu, "Régler la manette…", "openSettings:")
@@ -78,6 +82,7 @@ class App(NSObject):
         self.changed()
         self.tick_(None)
         self.engine.start()
+        self.reader.start()
         timer = NSTimer.timerWithTimeInterval_target_selector_userInfo_repeats_(
             1 / 30, self, "tick:", None, True)
         NSRunLoop.currentRunLoop().addTimer_forMode_(timer, NSRunLoopCommonModes)
@@ -117,6 +122,9 @@ class App(NSObject):
                 self.message += "\nAutorisation requise pour envoyer clavier et souris."
             self.state.setTitle_(self.message.split("\n")[0] if self.trusted
                                  else "Autorisation requise")
+            battery = self.reader.found.get("Batterie")
+            self.battery.setTitle_(f"Batterie : {battery}")
+            self.battery.setHidden_(not battery)
             self.enabled.setState_(engine.enabled)
             ready = self.trusted and engine.connected
             self.item.button().setTitle_(
@@ -126,7 +134,7 @@ class App(NSObject):
         self.refresh_update()
         self.engine.sending = self.trusted and not editing
         if self.settings.window.isVisible():
-            self.settings.refresh(self.message, editing)
+            self.settings.refresh(self.message, editing, self.reader.found)
         self.ticks += 1
 
     def applicationShouldHandleReopen_hasVisibleWindows_(self, _, __):

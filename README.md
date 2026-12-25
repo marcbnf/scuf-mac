@@ -25,6 +25,13 @@ version plus ancienne, retirer SCUF de la liste avec `-`, puis l'ajouter une der
 Pour afficher les boutons sans envoyer de touches :
 `/Applications/SCUF.app/Contents/MacOS/SCUF --test`
 
+## Informations de la manette
+
+La fenêtre de réglages affiche ce que la manette fournit : modèle, numéro de série, batterie
+et version interne. La batterie est aussi dans le menu 🎮. SCUF ne fait que lire ces
+informations, au format décrit par [ckb-next](https://github.com/ckb-next/ckb-next) et
+[OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub).
+
 ## Mettre à jour
 
 SCUF cherche une nouvelle version au lancement, puis une fois par jour. Quand il y en a une, 🎮 ↑

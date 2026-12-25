@@ -7,6 +7,7 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import info
 import scuf
 import updater
 from config import Config, defaults, new_profile
@@ -163,6 +164,47 @@ class ConfigTest(unittest.TestCase):
         self.path.write_text("{oups")
         self.assertEqual(Config(self.path).data, defaults())
         self.assertEqual(self.path.with_suffix(".illisible.json").read_text(), "{oups")
+
+
+class InfoTest(unittest.TestCase):
+    def read(self, answers, usage=0xFF42):
+        sent = []
+
+        class Device:
+            def open_path(self, _):
+                pass
+
+            def write(self, data):
+                sent.append(bytes(data))
+                self.queue = [[3, 0, 1] + [0] * 61]  # une notification passe avant
+                if data[3] in answers:
+                    self.queue.append([1, 0, 2, *answers[data[3]]] + [0] * 57)
+
+            def read(self, *_):
+                return self.queue.pop(0) if self.queue else []
+
+            def close(self):
+                sent.append("closed")
+        interface = {"path": b"x", "usage_page": usage, "usage": 1, "vendor_id": 0x2E95,
+                     "product_id": 0x434D, "product_string": "SCUF", "serial_number": "",
+                     "manufacturer_string": "Scuf Gaming"}
+        with mock.patch.object(info.hid, "enumerate", return_value=[interface]), \
+                mock.patch.object(info.hid, "device", Device):
+            return info.read(), sent
+
+    def test_answers(self):
+        found, sent = self.read({0x0F: [0, 0xCA, 3], 0x10: [0, 1], 0x13: [0, 0, 0x0E, 0x3E]})
+        self.assertEqual(found["Batterie"], "97 %, en charge")
+        self.assertEqual(found["Version interne"], "0.14.62")
+        self.assertEqual(found["N° de série"], "non fourni")
+        self.assertEqual(sent.pop(), "closed")
+        self.assertEqual({s[:3] for s in sent}, {b"\x02\x08\x02"})  # uniquement des lectures
+
+    def test_errors_and_nonsense_are_hidden(self):
+        found, _ = self.read({0x0F: [5, 0x52, 3], 0x10: [0, 1]})
+        self.assertNotIn("Batterie", found)
+        self.assertNotIn("Batterie", self.read({0x0F: [0, 0xFF, 0xFF]})[0])
+        self.assertEqual(len(self.read({}, usage=0x0C)[0]), 4)
 
 
 class UpdaterTest(unittest.TestCase):

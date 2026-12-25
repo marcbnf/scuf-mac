@@ -27,6 +27,7 @@ HAT = (("up",), ("up", "right"), ("right",), ("down", "right"),
 EXTRAS = ("p1", "p2", "p3", "p4", "sax_left", "sax_right")
 NEUTRAL = {"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0, "lt": 0.0, "rt": 0.0}
 
+HID_LOCK = threading.Lock()  # hidapi ne liste les manettes que dans un fil a la fois
 MOUSE_DEADZONE = 0.12
 MOUSE_INTERVAL = 0.004   # s, au plus 250 deplacements par seconde
 SCROLL_INTERVAL = 0.08   # s, repetition de la molette
@@ -143,12 +144,13 @@ class Output:
 
 
 def open_controller():
-    for info in hid.enumerate(VENDOR_ID, PRODUCT_ID):
-        # l'interface de jeu s'annonce en 0xFF58 (ou Game Pad 0x01/0x05)
-        if info["usage_page"] == 0xFF58 or (info["usage_page"], info["usage"]) == (1, 5):
-            device = hid.device()
-            device.open_path(info["path"])
-            return device
+    with HID_LOCK:
+        for info in hid.enumerate(VENDOR_ID, PRODUCT_ID):
+            # l'interface de jeu s'annonce en 0xFF58 (ou Game Pad 0x01/0x05)
+            if info["usage_page"] == 0xFF58 or (info["usage_page"], info["usage"]) == (1, 5):
+                device = hid.device()
+                device.open_path(info["path"])
+                return device
     return None
 
 
