@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Lecture de la SCUF Envision Pro (cable USB) et envoi clavier/souris, pour macOS.
+"""Lecture de la SCUF Envision Pro (cable USB ou recepteur sans fil) et envoi clavier/souris, pour macOS.
 
     python3 scuf.py --test   affiche les entrees detectees, n'envoie rien
 
@@ -13,7 +13,10 @@ import time
 
 import hid  # ici et non dans le fil du moteur : hidapi doit se fermer dans le fil principal
 
-VENDOR_ID, PRODUCT_ID, REPORT_ID = 0x2E95, 0x434D, 0x06
+VENDOR_ID, REPORT_ID = 0x2E95, 0x06
+CABLE, RECEIVER = 0x434D, 0x434E  # le cable passe avant le recepteur
+RECEIVER_ALONE = 0x5046  # identifiant que prend le recepteur quand la manette est eteinte
+OFF = "Manette éteinte ou hors de portée"
 
 # octet du rapport -> noms des bits, du bit 0 au bit 7
 BUTTON_BYTES = {
@@ -30,6 +33,7 @@ NEUTRAL = {"lx": 0.0, "ly": 0.0, "rx": 0.0, "ry": 0.0, "lt": 0.0, "rt": 0.0}
 HID_LOCK = threading.Lock()  # hidapi ne liste les manettes que dans un fil a la fois
 MOUSE_DEADZONE = 0.12
 MOUSE_INTERVAL = 0.004   # s, au plus 250 deplacements par seconde
+SILENCE = 0.5            # s, en sans-fil : la manette allumee envoie sans arret
 SCROLL_INTERVAL = 0.08   # s, repetition de la molette
 
 
@@ -144,14 +148,21 @@ class Output:
 
 
 def open_controller():
+    """Renvoie (interface de jeu, CABLE ou RECEIVER), ou (None, None)."""
     with HID_LOCK:
-        for info in hid.enumerate(VENDOR_ID, PRODUCT_ID):
-            # l'interface de jeu s'annonce en 0xFF58 (ou Game Pad 0x01/0x05)
-            if info["usage_page"] == 0xFF58 or (info["usage_page"], info["usage"]) == (1, 5):
-                device = hid.device()
-                device.open_path(info["path"])
-                return device
-    return None
+        for product in (CABLE, RECEIVER):
+            for info in hid.enumerate(VENDOR_ID, product):
+                # l'interface de jeu s'annonce en 0xFF58 (ou Game Pad 0x01/0x05)
+                if info["usage_page"] == 0xFF58 or (info["usage_page"], info["usage"]) == (1, 5):
+                    device = hid.device()
+                    device.open_path(info["path"])
+                    return device, product
+    return None, None
+
+
+def receiver_alone():
+    with HID_LOCK:
+        return bool(hid.enumerate(VENDOR_ID, RECEIVER_ALONE))
 
 
 class Engine(threading.Thread):
@@ -171,7 +182,8 @@ class Engine(threading.Thread):
         self.last_move, self.last_scroll = None, 0.0
         self.rest = [0.0, 0.0]
         self.echo = EchoFilter()
-        self.device = None
+        self.device = self.product = None
+        self.heard = 0.0  # dernier rapport recu
 
     def stop(self):
         self.stopping.set()
@@ -256,22 +268,35 @@ class Engine(threading.Thread):
                     continue
                 try:
                     if self.device is None:
-                        self.device = open_controller()
+                        self.device, self.product = open_controller()
                         if self.device is None:
-                            self.status = "Manette introuvable (branchez-la en USB)"
+                            self.status = OFF if receiver_alone() else (
+                                "Manette introuvable (branchez le câble ou le récepteur)")
                             self.stopping.wait(1)
                             continue
-                        self.connected, self.status = True, "Manette connectée"
-                        busy = False
+                        self.heard, busy = time.monotonic(), False
+                        if self.product == CABLE:
+                            self.connected, self.status = True, "Manette connectée"
                     report = self.device.read(64, 4 if busy else 100)  # [] si rien
                 except OSError:
                     self.release()
                     self.status = "Manette débranchée ou utilisée par une autre app"
                     self.stopping.wait(1)
                     continue
+                now = time.monotonic()
                 if report:
+                    self.heard = now
+                    if not self.connected:
+                        self.connected, self.status = True, "Manette connectée sans fil"
                     self.feed(report)
-                busy = self.emit(time.monotonic())
+                elif self.product == RECEIVER and now - self.heard > SILENCE:
+                    # Eteinte ou hors de portee : on relache tout, puis on cherche
+                    # a nouveau, car elle est peut-etre passee sur le cable.
+                    self.release()
+                    self.status = OFF
+                    self.stopping.wait(0.5)
+                    continue
+                busy = self.emit(now)
         except Exception as error:
             self.status = f"Erreur : {error}"
             raise

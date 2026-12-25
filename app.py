@@ -15,6 +15,7 @@ from Foundation import (NSURL, NSActivityLatencyCritical, NSBundle, NSObject,
                         NSProcessInfo, NSRunLoop, NSRunLoopCommonModes, NSTimer)
 
 import info
+import notify
 import scuf
 import updater
 from config import Config
@@ -40,6 +41,7 @@ class App(NSObject):
         self.config = Config()
         self.engine = scuf.Engine(self.config.profile, scuf.Output())
         self.reader = info.Reader(self.engine)
+        self.low = info.LowBattery()
         self.settings = SettingsWindow.alloc().init().setup(
             self.engine, self.config, self.changed)
 
@@ -48,6 +50,7 @@ class App(NSObject):
         menu = NSMenu.alloc().init()
         menu.setAutoenablesItems_(False)
         self.version = current_version()
+        self.can_notify = bool(self.version) and notify.setup()  # exige une vraie app
         self.add(menu, f"SCUF {self.version or 'dev'}", None).setEnabled_(False)
         self.state = self.add(menu, "", None)
         self.state.setEnabled_(False)
@@ -125,10 +128,14 @@ class App(NSObject):
             battery = self.reader.found.get("Batterie")
             self.battery.setTitle_(f"Batterie : {battery}")
             self.battery.setHidden_(not battery)
+            if self.low.update(self.reader.battery) and self.can_notify:
+                notify.send("Batterie de la manette faible",
+                            f"Il reste {self.reader.battery[0]:.0f} %. Pensez à la recharger.")
             self.enabled.setState_(engine.enabled)
             ready = self.trusted and engine.connected
             self.item.button().setTitle_(
-                "🎮" + ("" if ready else " ⚠︎") + (" ↑" if self.update else ""))
+                "🎮" + ("" if ready else " ⚠︎") +
+                (" 🪫" if ready and self.low.low else "") + (" ↑" if self.update else ""))
         if self.version and self.ticks % CHECK_EVERY == 150:  # 5 s apres le lancement
             self.look_for_update(manual=False)
         self.refresh_update()

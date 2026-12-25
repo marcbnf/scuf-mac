@@ -2,3 +2,4 @@ hidapi
 pyobjc-framework-Quartz
 pyobjc-framework-ApplicationServices
 pyobjc-framework-Cocoa
+pyobjc-framework-UserNotifications

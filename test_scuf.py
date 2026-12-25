@@ -94,7 +94,7 @@ class EngineTest(unittest.TestCase):
 
             def close(self):
                 pass
-        with mock.patch.object(scuf, "open_controller", Device):
+        with mock.patch.object(scuf, "open_controller", lambda: (Device(), scuf.CABLE)):
             self.engine.start()
             limit = time.monotonic() + 20
             while len(self.out.log) < 3 and time.monotonic() < limit:
@@ -103,6 +103,42 @@ class EngineTest(unittest.TestCase):
             self.engine.join(5)
         self.assertFalse(self.engine.is_alive())
         self.assertEqual(self.out.log, [("key:49", True), ("key:49", False)] * 2)
+
+    def test_wireless_silence_releases_keys(self):
+        class Receiver:
+            start = time.monotonic()
+
+            def read(self, *_):
+                time.sleep(0.005)
+                return report(buttons=1) if time.monotonic() - self.start < 0.1 else []
+
+            def close(self):
+                pass
+        with mock.patch.object(scuf, "open_controller", lambda: (Receiver(), scuf.RECEIVER)), \
+                mock.patch.object(scuf, "SILENCE", 0.05):
+            self.engine.start()
+            limit = time.monotonic() + 20
+            while len(self.out.log) < 2 and time.monotonic() < limit:
+                time.sleep(0.01)
+            time.sleep(0.1)
+            self.assertFalse(self.engine.connected)
+            self.assertEqual(self.engine.status, scuf.OFF)
+            self.engine.stop()
+            self.engine.join(5)
+        self.assertEqual(self.out.log, [("key:49", True), ("key:49", False)])
+
+    def test_receiver_without_controller(self):
+        for alone, found in ((True, True), (False, False)):
+            engine = scuf.Engine(new_profile(), self.out)
+            with mock.patch.object(scuf, "open_controller", lambda: (None, None)), \
+                    mock.patch.object(scuf, "receiver_alone", lambda: alone):
+                engine.start()
+                limit = time.monotonic() + 20
+                while not engine.status and time.monotonic() < limit:
+                    time.sleep(0.01)
+                engine.stop()
+                engine.join(5)
+            self.assertEqual(engine.status == scuf.OFF, found)
 
 
 class ConfigTest(unittest.TestCase):
@@ -167,7 +203,7 @@ class ConfigTest(unittest.TestCase):
 
 
 class InfoTest(unittest.TestCase):
-    def read(self, answers, usage=0xFF42):
+    def read(self, answers, usage=0xFF42, product=scuf.CABLE):
         sent = []
 
         class Device:
@@ -178,7 +214,7 @@ class InfoTest(unittest.TestCase):
                 sent.append(bytes(data))
                 self.queue = [[3, 0, 1] + [0] * 61]  # une notification passe avant
                 if data[3] in answers:
-                    self.queue.append([1, 0, 2, *answers[data[3]]] + [0] * 57)
+                    self.queue.append([1, data[1] - 8, 2, *answers[data[3]]] + [0] * 57)
 
             def read(self, *_):
                 return self.queue.pop(0) if self.queue else []
@@ -190,10 +226,12 @@ class InfoTest(unittest.TestCase):
                      "manufacturer_string": "Scuf Gaming"}
         with mock.patch.object(info.hid, "enumerate", return_value=[interface]), \
                 mock.patch.object(info.hid, "device", Device):
-            return info.read(), sent
+            return *info.read(product), sent
 
     def test_answers(self):
-        found, sent = self.read({0x0F: [0, 0xCA, 3], 0x10: [0, 1], 0x13: [0, 0, 0x0E, 0x3E]})
+        found, battery, sent = self.read(
+            {0x0F: [0, 0xCA, 3], 0x10: [0, 1], 0x13: [0, 0, 0x0E, 0x3E]})
+        self.assertEqual(battery, (97, True))
         self.assertEqual(found["Batterie"], "97 %, en charge")
         self.assertEqual(found["Version interne"], "0.14.62")
         self.assertEqual(found["N° de série"], "non fourni")
@@ -201,10 +239,26 @@ class InfoTest(unittest.TestCase):
         self.assertEqual({s[:3] for s in sent}, {b"\x02\x08\x02"})  # uniquement des lectures
 
     def test_errors_and_nonsense_are_hidden(self):
-        found, _ = self.read({0x0F: [5, 0x52, 3], 0x10: [0, 1]})
+        found, battery, _ = self.read({0x0F: [5, 0x52, 3], 0x10: [0, 1]})
         self.assertNotIn("Batterie", found)
+        self.assertIsNone(battery)
         self.assertNotIn("Batterie", self.read({0x0F: [0, 0xFF, 0xFF]})[0])
-        self.assertEqual(len(self.read({}, usage=0x0C)[0]), 4)
+        self.assertEqual(len(self.read({}, usage=0x0C)[0]), 5)
+
+    def test_wireless_asks_the_controller_not_the_receiver(self):
+        found, battery, sent = self.read({0x0F: [0, 0x64, 0], 0x10: [0, 2]}, product=scuf.RECEIVER)
+        self.assertEqual((found["Batterie"], battery), ("10 %, sur batterie", (10, False)))
+        self.assertEqual({s[:3] for s in sent[:-1]}, {b"\x02\x09\x02"})
+
+    def test_low_battery_warns_once_per_discharge(self):
+        low = info.LowBattery()
+        told = [low.update(b) for b in ((50, False), (15, False), (14.9, False), (14, False),
+                                        None, (16, False), (14, False))]
+        self.assertEqual(told, [False, False, True, False, False, False, False])
+        self.assertTrue(low.low)
+        self.assertFalse(low.update((14, True)))  # mise en charge
+        self.assertFalse(low.low)
+        self.assertTrue(low.update((14, False)))
 
 
 class UpdaterTest(unittest.TestCase):

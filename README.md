@@ -1,6 +1,6 @@
 # scuf-mac
 
-Manette SCUF Envision Pro (câble USB) → clavier et souris, pour macOS (Apple Silicon).
+Manette SCUF Envision Pro (câble USB ou récepteur sans fil) → clavier et souris, pour macOS (Apple Silicon).
 Fonctionne avec tout jeu ou app qui se commande au clavier et à la souris.
 
 ## Installer
@@ -25,12 +25,22 @@ version plus ancienne, retirer SCUF de la liste avec `-`, puis l'ajouter une der
 Pour afficher les boutons sans envoyer de touches :
 `/Applications/SCUF.app/Contents/MacOS/SCUF --test`
 
+## Câble ou sans fil
+
+Brancher la manette en USB, ou son récepteur puis allumer la manette : SCUF la reconnaît toute
+seule. Si les deux sont branchés, le câble passe en premier. Quand la manette s'éteint ou sort de
+portée, les touches tenues sont relâchées.
+
 ## Informations de la manette
 
 La fenêtre de réglages affiche ce que la manette fournit : modèle, numéro de série, batterie
-et version interne. La batterie est aussi dans le menu 🎮. SCUF ne fait que lire ces
+et version interne. La batterie est aussi dans le menu 🎮. Sans fil,
+le numéro affiché est celui du récepteur. SCUF ne fait que lire ces
 informations, au format décrit par [ckb-next](https://github.com/ckb-next/ckb-next) et
 [OpenLinkHub](https://github.com/jurkovic-nikola/OpenLinkHub).
+
+Sous 15 % et hors charge, une notification prévient une fois et 🎮 🪫 reste affiché. macOS demande
+au premier lancement s'il faut autoriser les notifications de SCUF.
 
 ## Mettre à jour
 
