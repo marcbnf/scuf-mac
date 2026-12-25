@@ -46,6 +46,17 @@ class App(NSObject):
         self.add(menu, "Quitter", "quit:")
         self.item.setMenu_(menu)
 
+        # Sans menu Edition, Cmd+C, Cmd+V et Cmd+A ne marchent pas dans les champs.
+        edit = NSMenu.alloc().initWithTitle_("Édition")
+        for title, action, key in (("Couper", "cut:", "x"), ("Copier", "copy:", "c"),
+                                   ("Coller", "paste:", "v"),
+                                   ("Tout sélectionner", "selectAll:", "a")):
+            edit.addItemWithTitle_action_keyEquivalent_(title, action, key)
+        bar = NSMenu.alloc().init()
+        bar.addItem_(NSMenuItem.alloc().init())  # menu de l'app
+        bar.addItemWithTitle_action_keyEquivalent_("Édition", None, "").setSubmenu_(edit)
+        NSApplication.sharedApplication().setMainMenu_(bar)
+
         self.ticks = 0
         self.changed()
         self.tick_(None)
@@ -74,7 +85,9 @@ class App(NSObject):
 
     def tick_(self, _):
         # Pas d'envoi quand on regle : les touches iraient dans notre fenetre.
-        editing = self.settings.window.isKeyWindow()
+        # Vaut aussi pour les boites de dialogue (nom, import, export).
+        app = NSApplication.sharedApplication()
+        editing = app.isActive() and app.keyWindow() is not None
         if self.ticks % 30 == 0:
             self.trusted = scuf.trusted()
             engine = self.engine
@@ -89,7 +102,7 @@ class App(NSObject):
             self.item.button().setTitle_("🎮" if ready else "🎮 ⚠︎")
         self.engine.sending = self.trusted and not editing
         if self.settings.window.isVisible():
-            self.settings.refresh(self.message)
+            self.settings.refresh(self.message, editing)
         self.ticks += 1
 
     def applicationShouldHandleReopen_hasVisibleWindows_(self, _, __):

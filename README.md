@@ -31,8 +31,11 @@ Menu 🎮 > **Régler la manette…** : la manette s'affiche en direct à gauche
 entrée se choisit à droite (touche, clic, molette ou aucune). Chaque stick peut servir de
 4 directions ou de souris. Rien n'est envoyé tant que cette fenêtre est au premier plan.
 
-Trois profils sont fournis, et on peut en créer d'autres avec **Dupliquer…**. On change de profil
-depuis le menu 🎮. Décocher **Active** libère la manette pour les autres apps.
+La vitesse et les seuils se règlent avec la barre, la case de saisie ou ses flèches.
+
+**Gérer les profils** permet de les créer, dupliquer, renommer, supprimer, importer et exporter
+(un fichier `.json` par profil). Un import ne remplace jamais un profil existant. On change de
+profil depuis cette fenêtre ou le menu 🎮. Décocher **Active** libère la manette pour les autres apps.
 
 Les réglages sont dans `~/Library/Application Support/SCUF/config.json`.
 

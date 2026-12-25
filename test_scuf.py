@@ -1,4 +1,5 @@
 """python -m unittest : moteur et profils, sans manette ni autorisation."""
+import json
 import tempfile
 import time
 import unittest
@@ -117,6 +118,44 @@ class ConfigTest(unittest.TestCase):
         self.assertNotEqual(again.data["profiles"]["Jeu clavier"]["map"]["a"], "key:0")
         again.delete()
         self.assertNotIn("Course", again.names)
+
+    def test_create_and_rename(self):
+        config = Config(self.path)
+        first = config.names[0]
+        config.rename("  Course   auto ")
+        self.assertEqual((config.names[0], config.current), ("Course auto",) * 2)
+        self.assertNotIn(first, config.names)
+        config.rename("Jeu clavier")  # deja pris : l'autre profil n'est pas ecrase
+        self.assertEqual(config.current, "Jeu clavier 2")
+        self.assertEqual(len(config.names), 3)
+        config.rename("   ")
+        self.assertEqual(config.current, "Jeu clavier 2")
+        config.create("Vide")
+        self.assertEqual(Config(self.path).profile["map"], {})
+
+    def test_export_import(self):
+        config = Config(self.path)
+        config.profile["mouse_speed"] = 900
+        file = self.path.with_name("export.json")
+        config.export_to(file)
+        config.import_from(file)
+        self.assertEqual(config.current, "Jeu clavier + souris 2")
+        self.assertEqual(config.profile, config.data["profiles"]["Jeu clavier + souris"])
+
+    def test_bad_import_changes_nothing(self):
+        config = Config(self.path)
+        good = {"scuf_profile": 1, "name": "x", "profile": new_profile()}
+        file = self.path.with_name("bad.json")
+        for bad in ("{oups", "[]", "{}", json.dumps(good | {"profile": None}),
+                    json.dumps(good | {"profile": new_profile({"a": "shell:rm"})}),
+                    json.dumps(good | {"profile": new_profile({"zz": "key:1"})}),
+                    json.dumps(good | {"profile": new_profile({"a": ["key:1"]})}),
+                    json.dumps(good | {"profile": new_profile() | {"stick": "0.5"}}),
+                    json.dumps(good | {"profile": new_profile() | {"mouse_speed": 1e9}})):
+            file.write_text(bad)
+            with self.assertRaises(ValueError, msg=bad):
+                config.import_from(file)
+        self.assertEqual(config.data, defaults())
 
     def test_unreadable_file_is_kept(self):
         self.path.write_text("{oups")

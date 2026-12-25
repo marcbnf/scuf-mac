@@ -264,7 +264,7 @@ class Engine(threading.Thread):
                     report = self.device.read(64, 4 if busy else 100)  # [] si rien
                 except OSError:
                     self.release()
-                    self.status = "Manette débranchée ou utilisee par une autre app"
+                    self.status = "Manette débranchée ou utilisée par une autre app"
                     self.stopping.wait(1)
                     continue
                 if report:

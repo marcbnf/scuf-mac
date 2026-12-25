@@ -2,13 +2,16 @@
 import objc
 import Quartz
 from AppKit import (
-    NSAlert, NSAlertFirstButtonReturn, NSApplication, NSBackingStoreBuffered, NSBezierPath,
-    NSButton, NSColor, NSEvent, NSEventMaskFlagsChanged, NSEventMaskKeyDown,
+    NSAlert, NSAlertFirstButtonReturn, NSModalResponseOK, NSOpenPanel, NSSavePanel,
+    NSStepper, NSTextAlignmentRight, NSApplication, NSBackingStoreBuffered, NSBezierPath,
+    NSColor, NSEvent, NSEventMaskFlagsChanged, NSEventMaskKeyDown,
     NSEventModifierFlagDeviceIndependentFlagsMask, NSEventTypeKeyDown, NSFont,
     NSFontAttributeName, NSForegroundColorAttributeName, NSMakeRect, NSMenuItem,
     NSPopUpButton, NSScrollView, NSSlider, NSTextField, NSView, NSWindow,
     NSWindowStyleMaskClosable, NSWindowStyleMaskMiniaturizable, NSWindowStyleMaskTitled)
 from Foundation import NSObject, NSString
+
+from config import LIMITS
 
 SECTIONS = (
     ("Stick gauche", (("ls_up", "Haut"), ("ls_down", "Bas"),
@@ -25,6 +28,10 @@ SECTIONS = (
     ("Palettes et SAX", (("p1", "P1"), ("p2", "P2"), ("p3", "P3"), ("p4", "P4"),
                          ("sax_left", "SAX gauche"), ("sax_right", "SAX droit"))),
 )
+PROFILE_ACTIONS = (
+    ("Nouveau…", "create:"), ("Dupliquer…", "duplicate:"), ("Renommer…", "rename:"),
+    ("Supprimer…", "remove:"), (None, None),
+    ("Importer…", "importProfile:"), ("Exporter…", "exportProfile:"))
 STICKS = {"Stick gauche": "ls", "Stick droit": "rs"}
 ACTIONS = (("mouse:left", "Clic gauche"), ("mouse:right", "Clic droit"),
            ("mouse:middle", "Clic milieu"), ("scroll:up", "Molette haut"),
@@ -167,25 +174,46 @@ class SettingsWindow(NSObject):
         self.profiles = NSPopUpButton.alloc().initWithFrame_pullsDown_(
             NSMakeRect(66, 15, 220, 26), False)
         self.wire(root, self.profiles, "chooseProfile:")
-        self.button(root, "Dupliquer…", "duplicate:", 292, 100)
-        self.remove = self.button(root, "Supprimer", "remove:", 390, 95)
+        actions = NSPopUpButton.alloc().initWithFrame_pullsDown_(
+            NSMakeRect(292, 15, 180, 26), True)
+        actions.setAutoenablesItems_(False)
+        actions.addItemWithTitle_("Gérer les profils")
+        for title, action in PROFILE_ACTIONS:
+            if not title:
+                actions.menu().addItem_(NSMenuItem.separatorItem())
+                continue
+            item = actions.menu().addItemWithTitle_action_keyEquivalent_(title, action, "")
+            item.setTarget_(self)
+            if action == "remove:":
+                self.remove = item
+        root.addSubview_(actions)
 
         self.drawing = ControllerView.alloc().initWithFrame_(NSMakeRect(15, 60, 460, 340))
         self.drawing.engine = engine
         root.addSubview_(self.drawing)
 
-        self.sliders = {}
-        for i, (key, title, low, high) in enumerate((
-                ("mouse_speed", "Vitesse de la souris", 200, 4000),
-                ("stick", "Seuil des sticks", 0.1, 0.9),
-                ("trigger", "Seuil des gâchettes", 0.05, 0.95))):
+        # barre, case de saisie et fleches ; `scale` : valeur affichee / valeur enregistree
+        self.numbers = {}
+        for i, (key, title, scale, step, unit) in enumerate((
+                ("mouse_speed", "Vitesse de la souris", 1, 50, ""),
+                ("stick", "Seuil des sticks", 100, 1, "%"),
+                ("trigger", "Seuil des gâchettes", 100, 1, "%"))):
             y = 415 + 32 * i
             self.label(root, title, 20, y, 150)
-            slider = NSSlider.alloc().initWithFrame_(NSMakeRect(175, y - 3, 230, 24))
-            slider.setMinValue_(low)
-            slider.setMaxValue_(high)
-            self.wire(root, slider, "slide:")
-            self.sliders[key] = (slider, self.label(root, "", 415, y, 60))
+            slider = NSSlider.alloc().initWithFrame_(NSMakeRect(170, y - 3, 190, 24))
+            field = NSTextField.alloc().initWithFrame_(NSMakeRect(370, y - 3, 52, 24))
+            field.setAlignment_(NSTextAlignmentRight)
+            field.cell().setSendsActionOnEndEditing_(True)
+            stepper = NSStepper.alloc().initWithFrame_(NSMakeRect(424, y - 3, 19, 26))
+            stepper.setIncrement_(step)
+            stepper.setValueWraps_(False)
+            for control in (slider, stepper):
+                control.setMinValue_(LIMITS[key][0] * scale)
+                control.setMaxValue_(LIMITS[key][1] * scale)
+            for control in (slider, field, stepper):
+                self.wire(root, control, "changeNumber:")
+            self.label(root, unit, 447, y, 25)
+            self.numbers[key] = (scale, slider, field, stepper)
 
         self.state = self.label(root, "", 20, 525, 455, 60)
         self.state.setTextColor_(NSColor.secondaryLabelColor())
@@ -198,13 +226,6 @@ class SettingsWindow(NSObject):
         control.setTarget_(self)
         control.setAction_(action)
         parent.addSubview_(control)
-
-    @objc.python_method
-    def button(self, parent, title, action, x, width):
-        button = NSButton.buttonWithTitle_target_action_(title, self, action)
-        button.setFrame_(NSMakeRect(x, 14, width, 28))
-        parent.addSubview_(button)
-        return button
 
     @objc.python_method
     def label(self, parent, title, x, y, width, height=18):
@@ -255,14 +276,18 @@ class SettingsWindow(NSObject):
         self.profiles.addItemsWithTitles_(self.config.names)
         self.profiles.selectItemWithTitle_(self.config.current)
         self.remove.setEnabled_(len(self.config.names) > 1)
-        for key, (slider, value) in self.sliders.items():
-            slider.setDoubleValue_(profile[key])
-            value.setStringValue_(f"{profile[key]:.0f}" if key == "mouse_speed"
-                                  else f"{profile[key] * 100:.0f} %")
+        for key in self.numbers:
+            self.show_number(key)
         for stick, popup in self.sticks.items():
             popup.selectItemAtIndex_(int(stick in profile["mouse_sticks"]))
         for name in self.popups:
             self.reload_row(name)
+
+    @objc.python_method
+    def show_number(self, key):
+        scale, *controls = self.numbers[key]
+        for control in controls:
+            control.setIntegerValue_(round(self.config.profile[key] * scale))
 
     @objc.python_method
     def reload_row(self, name, title=None):
@@ -290,7 +315,7 @@ class SettingsWindow(NSObject):
         self.window.makeKeyAndOrderFront_(None)
 
     @objc.python_method
-    def refresh(self, message):
+    def refresh(self, message, editing):
         """Appele regulierement tant que la fenetre est visible."""
         self.drawing.setNeedsDisplay_(True)
         active = set(self.engine.active)
@@ -299,8 +324,8 @@ class SettingsWindow(NSObject):
                 self.names[name].setTextColor_(
                     NSColor.controlAccentColor() if name in active else NSColor.labelColor())
         self.lit = active
-        if self.window.isKeyWindow():
-            message += "\nRien n'est envoyé tant que cette fenêtre est au premier plan."
+        if editing:
+            message += "\nRien n'est envoyé tant que SCUF est au premier plan."
         if self.state.stringValue() != message:
             self.state.setStringValue_(message)
 
@@ -362,32 +387,72 @@ class SettingsWindow(NSObject):
         self.save()
         self.reload()
 
-    def slide_(self, sender):
-        for key, (slider, _) in self.sliders.items():
-            if slider is sender:
-                self.config.profile[key] = round(slider.doubleValue(), 2)
-        self.save()
-        self.reload()
+    def changeNumber_(self, sender):
+        key, scale = next((k, n[0]) for k, n in self.numbers.items() if sender in n[1:])
+        low, high = LIMITS[key]
+        # "1 400", "50 %" ou "50,5" sont acceptes ; un texte invalide est ignore.
+        typed = "".join(c for c in sender.stringValue().replace(",", ".")
+                        if c not in " %\u00a0\u202f")
+        try:
+            value = round(float(typed)) / scale
+        except (ValueError, OverflowError):
+            value = self.config.profile[key]
+        value = min(high, max(low, value))
+        if value != self.config.profile[key]:
+            self.config.profile[key] = value
+            self.save()
+        self.show_number(key)
 
     def chooseProfile_(self, sender):
         self.config.select(sender.titleOfSelectedItem())
         self.changed()
         self.reload()
 
-    def duplicate_(self, _):
+    @objc.python_method
+    def profiles_changed(self):
+        self.changed()
+        self.reload()
+
+    @objc.python_method
+    def ask_name(self, title, detail, name, confirm):
+        """Demande un nom ; None si annule."""
         alert = NSAlert.alloc().init()
-        alert.setMessageText_("Nom du nouveau profil")
-        alert.setInformativeText_("Il reprend les réglages du profil affiché.")
+        alert.setMessageText_(title)
+        alert.setInformativeText_(detail)
         field = NSTextField.alloc().initWithFrame_(NSMakeRect(0, 0, 240, 24))
-        field.setStringValue_(self.config.current)
+        field.setStringValue_(name)
         alert.setAccessoryView_(field)
-        alert.addButtonWithTitle_("Créer")
+        alert.addButtonWithTitle_(confirm)
         alert.addButtonWithTitle_("Annuler")
         alert.window().setInitialFirstResponder_(field)
-        if alert.runModal() == NSAlertFirstButtonReturn:
-            self.config.duplicate(field.stringValue())
-            self.changed()
-            self.reload()
+        return field.stringValue() if alert.runModal() == NSAlertFirstButtonReturn else None
+
+    @objc.python_method
+    def failed(self, title, error):
+        alert = NSAlert.alloc().init()
+        alert.setMessageText_(title)
+        alert.setInformativeText_(str(error))
+        alert.runModal()
+
+    def create_(self, _):
+        name = self.ask_name("Nouveau profil", "Il est vide : aucune action n'est attribuée.",
+                             "Mon profil", "Créer")
+        if name is not None:
+            self.config.create(name)
+            self.profiles_changed()
+
+    def duplicate_(self, _):
+        name = self.ask_name("Dupliquer le profil", "La copie reprend tous ses réglages.",
+                             self.config.current, "Dupliquer")
+        if name is not None:
+            self.config.duplicate(name)
+            self.profiles_changed()
+
+    def rename_(self, _):
+        name = self.ask_name("Renommer le profil", "", self.config.current, "Renommer")
+        if name is not None:
+            self.config.rename(name)
+            self.profiles_changed()
 
     def remove_(self, _):
         alert = NSAlert.alloc().init()
@@ -396,5 +461,31 @@ class SettingsWindow(NSObject):
         alert.addButtonWithTitle_("Annuler")
         if alert.runModal() == NSAlertFirstButtonReturn:
             self.config.delete()
-            self.changed()
-            self.reload()
+            self.profiles_changed()
+
+    def exportProfile_(self, _):
+        panel = NSSavePanel.savePanel()
+        panel.setAllowedFileTypes_(["json"])
+        panel.setNameFieldStringValue_(
+            self.config.current.replace("/", "-").replace(":", "-") + ".json")
+        if panel.runModal() == NSModalResponseOK:
+            try:
+                self.config.export_to(panel.URL().path())
+            except OSError as error:
+                self.failed("Export impossible", error)
+
+    def importProfile_(self, _):
+        panel = NSOpenPanel.openPanel()
+        panel.setAllowedFileTypes_(["json"])
+        panel.setAllowsMultipleSelection_(True)
+        if panel.runModal() == NSModalResponseOK:
+            for url in panel.URLs():
+                self.import_file(url.path())
+
+    @objc.python_method
+    def import_file(self, path):
+        try:
+            self.config.import_from(path)
+        except (OSError, ValueError) as error:
+            self.failed(f"Import impossible : {path.rsplit('/', 1)[-1]}", error)
+        self.profiles_changed()
