@@ -25,6 +25,14 @@ version plus ancienne, retirer SCUF de la liste avec `-`, puis l'ajouter une der
 Pour afficher les boutons sans envoyer de touches :
 `/Applications/SCUF.app/Contents/MacOS/SCUF --test`
 
+## Mettre à jour
+
+SCUF cherche une nouvelle version au lancement, puis une fois par jour. Quand il y en a une, 🎮 ↑
+s'affiche : choisir **Installer SCUF x.y.z et relancer** dans le menu. L'étape `xattr` n'est plus
+nécessaire. Depuis le Terminal : `/Applications/SCUF.app/Contents/MacOS/SCUF --update`.
+
+SCUF n'installe que des versions signées avec son certificat.
+
 ## Régler la manette
 
 Menu 🎮 > **Régler la manette…** : la manette s'affiche en direct à gauche, l'action de chaque

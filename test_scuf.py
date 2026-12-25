@@ -1,5 +1,6 @@
 """python -m unittest : moteur et profils, sans manette ni autorisation."""
 import json
+import subprocess
 import tempfile
 import time
 import unittest
@@ -7,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import scuf
+import updater
 from config import Config, defaults, new_profile
 
 
@@ -161,6 +163,49 @@ class ConfigTest(unittest.TestCase):
         self.path.write_text("{oups")
         self.assertEqual(Config(self.path).data, defaults())
         self.assertEqual(self.path.with_suffix(".illisible.json").read_text(), "{oups")
+
+
+class UpdaterTest(unittest.TestCase):
+    def latest(self, tag, current="1.9.0"):
+        name = f"SCUF-{tag[1:]}.dmg"
+        release = {"tag_name": tag, "assets": [{"name": name, "id": 7, "digest": "sha256:x"}]}
+        with mock.patch.object(updater, "fetch", return_value=json.dumps(release)):
+            return updater.check(current)
+
+    def test_only_newer_versions(self):
+        self.assertEqual(self.latest("v1.10.0")["version"], "1.10.0")
+        self.assertIsNone(self.latest("v1.9.0"))
+        self.assertIsNone(self.latest("v1.8.9"))
+        with self.assertRaises(updater.UpdateError):
+            self.latest("v2.0.0/../x")
+
+    def test_bad_answer(self):
+        for answer in ("", "[]", "{}", '{"tag_name": "v9.0.0", "assets": []}'):
+            with mock.patch.object(updater, "fetch", return_value=answer), \
+                    self.assertRaises(updater.UpdateError):
+                updater.check("1.0.0")
+
+    def test_same_certificate_as_build(self):
+        self.assertIn(f'CERTIFICATE="{updater.CERTIFICATE}"',
+                      Path(__file__).with_name("build.sh").read_text())
+
+    def swap(self, work_exists=True):
+        with tempfile.TemporaryDirectory() as folder:
+            app, work = Path(folder, "SCUF.app"), Path(folder, "work")
+            app.mkdir()
+            (app / "old").touch()
+            work.mkdir()
+            if work_exists:
+                (work / "SCUF.app").mkdir()
+                (work / "SCUF.app/new").touch()
+            script = "open() { :; }\n" + updater.SWAP
+            subprocess.run(["/bin/sh", "-c", script, "x", "99999999", app, work / "SCUF.app",
+                            work], stderr=subprocess.DEVNULL)
+            return sorted(p.name for p in app.iterdir()), work.exists()
+
+    def test_swap_and_rollback(self):
+        self.assertEqual(self.swap(), (["new"], False))
+        self.assertEqual(self.swap(work_exists=False), (["old"], False))
 
 
 if __name__ == "__main__":
